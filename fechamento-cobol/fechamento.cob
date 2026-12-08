@@ -1,0 +1,200 @@
+      *> ===================================================================
+      *> FECHAMENTO MENSAL - le o arquivo de contas exportado do banco de
+      *> dados e calcula, para cada conta:
+      *>   - saldo POSITIVO  -> rendimento de 0,90% no mes
+      *>   - saldo NEGATIVO  -> juros de 8,00% no mes sobre o valor usado
+      *>                        do cheque especial
+      *> Gera: dados/ajustes.dat (lido depois para lancar no banco) e
+      *>       dados/relatorio.txt (relatorio para o gerente).
+      *> Uso: fechamento.exe AAAA-MM
+      *> ===================================================================
+IDENTIFICATION DIVISION.
+PROGRAM-ID. FECHAMENTO.
+
+ENVIRONMENT DIVISION.
+CONFIGURATION SECTION.
+SPECIAL-NAMES.
+    DECIMAL-POINT IS COMMA.
+INPUT-OUTPUT SECTION.
+FILE-CONTROL.
+    SELECT ARQ-CONTAS  ASSIGN TO "dados/contas.dat"
+        ORGANIZATION IS LINE SEQUENTIAL FILE STATUS IS WS-FS-CONTAS.
+    SELECT ARQ-AJUSTES ASSIGN TO "dados/ajustes.dat"
+        ORGANIZATION IS LINE SEQUENTIAL FILE STATUS IS WS-FS-AJUSTES.
+    SELECT ARQ-REL     ASSIGN TO "dados/relatorio.txt"
+        ORGANIZATION IS LINE SEQUENTIAL FILE STATUS IS WS-FS-REL.
+
+DATA DIVISION.
+FILE SECTION.
+FD  ARQ-CONTAS.
+01  REG-CONTA.
+    05 RC-ID          PIC 9(6).
+    05 RC-NUMERO      PIC X(10).
+    05 RC-NOME        PIC X(30).
+    05 RC-SALDO       PIC S9(11) SIGN LEADING SEPARATE.
+
+FD  ARQ-AJUSTES.
+01  REG-AJUSTE.
+    05 RA-ID          PIC 9(6).
+    05 RA-TIPO        PIC X.
+    05 RA-VALOR       PIC 9(11).
+
+FD  ARQ-REL.
+01  REG-REL           PIC X(90).
+
+WORKING-STORAGE SECTION.
+01  WS-FS-CONTAS      PIC XX.
+01  WS-FS-AJUSTES     PIC XX.
+01  WS-FS-REL         PIC XX.
+01  WS-FIM            PIC X VALUE "N".
+    88 FIM-ARQUIVO    VALUE "S".
+
+01  WS-REF            PIC X(7) VALUE SPACES.
+01  WS-TAXA-REND      PIC 9V9999 VALUE 0,0090.
+01  WS-TAXA-JUROS     PIC 9V9999 VALUE 0,0800.
+
+01  WS-VALOR          PIC 9(11).
+01  WS-TIPO           PIC X.
+01  WS-SALDO-REAIS    PIC S9(9)V99.
+01  WS-VALOR-REAIS    PIC 9(9)V99.
+
+01  WS-CONTADORES.
+    05 WS-QTD-LIDAS   PIC 9(6) VALUE 0.
+    05 WS-QTD-REND    PIC 9(6) VALUE 0.
+    05 WS-QTD-JUROS   PIC 9(6) VALUE 0.
+    05 WS-TOT-REND    PIC 9(13) VALUE 0.
+    05 WS-TOT-JUROS   PIC 9(13) VALUE 0.
+    05 WS-TOT-SALDO   PIC S9(13) VALUE 0.
+
+01  WS-LINHA          PIC X(90).
+
+01  WS-DET.
+    05 WD-NUMERO      PIC X(10).
+    05 FILLER         PIC X VALUE SPACE.
+    05 WD-NOME        PIC X(26).
+    05 FILLER         PIC X VALUE SPACE.
+    05 WD-SALDO       PIC ----.---.--9,99.
+    05 FILLER         PIC X(3) VALUE SPACES.
+    05 WD-TIPO        PIC X(10).
+    05 FILLER         PIC X VALUE SPACE.
+    05 WD-VALOR       PIC Z.ZZZ.ZZ9,99.
+
+01  WS-TOT-LINHA.
+    05 WT-ROTULO      PIC X(36).
+    05 WT-QTD         PIC ZZZ.ZZ9.
+    05 FILLER         PIC X(3) VALUE SPACES.
+    05 WT-VALOR       PIC ----.---.--9,99.
+
+PROCEDURE DIVISION.
+PRINCIPAL.
+    ACCEPT WS-REF FROM COMMAND-LINE
+    IF WS-REF = SPACES
+        DISPLAY "Uso: fechamento.exe AAAA-MM"
+        MOVE 1 TO RETURN-CODE
+        STOP RUN
+    END-IF
+
+    OPEN INPUT ARQ-CONTAS
+    IF WS-FS-CONTAS NOT = "00"
+        DISPLAY "ERRO: nao abriu dados/contas.dat (status " WS-FS-CONTAS ")"
+        MOVE 1 TO RETURN-CODE
+        STOP RUN
+    END-IF
+    OPEN OUTPUT ARQ-AJUSTES
+    OPEN OUTPUT ARQ-REL
+
+    PERFORM CABECALHO
+    PERFORM UNTIL FIM-ARQUIVO
+        READ ARQ-CONTAS
+            AT END SET FIM-ARQUIVO TO TRUE
+            NOT AT END PERFORM PROCESSA-CONTA
+        END-READ
+    END-PERFORM
+    PERFORM RODAPE
+
+    CLOSE ARQ-CONTAS ARQ-AJUSTES ARQ-REL
+    STOP RUN.
+
+CABECALHO.
+    MOVE SPACES TO WS-LINHA
+    STRING "FECHAMENTO MENSAL - REFERENCIA " WS-REF DELIMITED BY SIZE INTO WS-LINHA
+    PERFORM ESCREVE-LINHA
+    MOVE "Rendimento 0,90% a.m. (saldo positivo) | Juros 8,00% a.m. (cheque especial)"
+        TO WS-LINHA
+    PERFORM ESCREVE-LINHA
+    MOVE ALL "-" TO WS-LINHA
+    PERFORM ESCREVE-LINHA
+    MOVE "CONTA      TITULAR                           SALDO   LANCAMENTO         VALOR"
+        TO WS-LINHA
+    PERFORM ESCREVE-LINHA
+    MOVE ALL "-" TO WS-LINHA
+    PERFORM ESCREVE-LINHA.
+
+PROCESSA-CONTA.
+    ADD 1 TO WS-QTD-LIDAS
+    ADD RC-SALDO TO WS-TOT-SALDO
+    MOVE 0 TO WS-VALOR
+    MOVE SPACE TO WS-TIPO
+
+    EVALUATE TRUE
+        WHEN RC-SALDO > 0
+            COMPUTE WS-VALOR ROUNDED = RC-SALDO * WS-TAXA-REND
+            MOVE "R" TO WS-TIPO
+        WHEN RC-SALDO < 0
+            COMPUTE WS-VALOR ROUNDED = (0 - RC-SALDO) * WS-TAXA-JUROS
+            MOVE "J" TO WS-TIPO
+    END-EVALUATE
+
+    *> valor arredondado para zero nao gera lancamento
+    IF WS-VALOR > 0
+        MOVE RC-ID    TO RA-ID
+        MOVE WS-TIPO  TO RA-TIPO
+        MOVE WS-VALOR TO RA-VALOR
+        WRITE REG-AJUSTE
+
+        COMPUTE WS-SALDO-REAIS = RC-SALDO / 100
+        COMPUTE WS-VALOR-REAIS = WS-VALOR / 100
+        MOVE RC-NUMERO      TO WD-NUMERO
+        MOVE RC-NOME        TO WD-NOME
+        MOVE WS-SALDO-REAIS TO WD-SALDO
+        MOVE WS-VALOR-REAIS TO WD-VALOR
+        IF WS-TIPO = "R"
+            MOVE "RENDIMENTO" TO WD-TIPO
+            ADD 1 TO WS-QTD-REND
+            ADD WS-VALOR TO WS-TOT-REND
+        ELSE
+            MOVE "JUROS"      TO WD-TIPO
+            ADD 1 TO WS-QTD-JUROS
+            ADD WS-VALOR TO WS-TOT-JUROS
+        END-IF
+        MOVE WS-DET TO WS-LINHA
+        PERFORM ESCREVE-LINHA
+    END-IF.
+
+RODAPE.
+    MOVE ALL "-" TO WS-LINHA
+    PERFORM ESCREVE-LINHA
+
+    MOVE "Contas lidas" TO WT-ROTULO
+    MOVE WS-QTD-LIDAS TO WT-QTD
+    MOVE 0 TO WT-VALOR
+    COMPUTE WT-VALOR = WS-TOT-SALDO / 100
+    MOVE WS-TOT-LINHA TO WS-LINHA
+    PERFORM ESCREVE-LINHA
+
+    MOVE "Rendimentos creditados" TO WT-ROTULO
+    MOVE WS-QTD-REND TO WT-QTD
+    COMPUTE WT-VALOR = WS-TOT-REND / 100
+    MOVE WS-TOT-LINHA TO WS-LINHA
+    PERFORM ESCREVE-LINHA
+
+    MOVE "Juros de cheque especial cobrados" TO WT-ROTULO
+    MOVE WS-QTD-JUROS TO WT-QTD
+    COMPUTE WT-VALOR = WS-TOT-JUROS / 100
+    MOVE WS-TOT-LINHA TO WS-LINHA
+    PERFORM ESCREVE-LINHA.
+
+ESCREVE-LINHA.
+    MOVE WS-LINHA TO REG-REL
+    WRITE REG-REL
+    DISPLAY FUNCTION TRIM(WS-LINHA TRAILING).
